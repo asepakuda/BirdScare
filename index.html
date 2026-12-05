@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>Angry Scare</title>
+<script>
+  // Deteksi HP/tablet. Komputer/PC tidak akan pernah melihat pesan "putar HP".
+  var IS_MOBILE = (function () {
+    var ua = navigator.userAgent || "";
+    if (navigator.userAgentData && navigator.userAgentData.mobile) return true;
+    if (/Android|iPhone|iPad|iPod|Mobile|Silk|Kindle|BlackBerry|Opera Mini|IEMobile/i.test(ua)) return true;
+    if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return true; // iPad (iPadOS 13+)
+    return false;
+  })();
+  if (IS_MOBILE) document.documentElement.classList.add("is-mobile");
+</script>
+<!-- Mesin fisika (butuh internet). Kalau mau offline, download matter.min.js lalu ganti src-nya. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: #000; overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif; color: #fff;
+    /* cegah zoom, seleksi teks & menu tekan-lama di HP */
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  body { display: flex; align-items: center; justify-content: center; }
+
+  /* ===== Area game (rasio 16:9) ===== */
+  #wrap {
+    position: relative;
+    width: min(100vw, calc(100vh * 16 / 9));
+    aspect-ratio: 16 / 9;
+  }
+  /* dvh = tinggi layar HP yang sebenarnya (tanpa address bar) */
+  @supports (height: 100dvh) {
+    html, body { height: 100dvh; }
+    #wrap { width: min(100vw, calc(100dvh * 16 / 9)); }
+  }
+  #game {
+    width: 100%; height: 100%; display: block;
+    cursor: crosshair; touch-action: none; border-radius: 6px;
+  }
+  #hud {
+    position: absolute; top: 10px; left: 14px;
+    font: bold clamp(10px, 1.7vw, 16px) monospace; text-shadow: 0 2px 0 #000; pointer-events: none;
+  }
+
+  /* ===== Panel (menu & pesan) ===== */
+  .panel {
+    position: absolute; inset: 0; display: none;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .55); text-align: center; padding: 20px;
+  }
+  .panel.show { display: flex; }
+  .panel h1 {
+    font-size: clamp(28px, 6vw, 60px); margin: 0 0 10px;
+    color: #ffcc00; text-shadow: 0 4px 0 #7a4b00;
+  }
+  .panel p { font-size: clamp(12px, 2.2vw, 20px); max-width: 640px; line-height: 1.5; margin: 6px 0; }
+  .panel button {
+    margin-top: 10px; padding: clamp(8px, 1.6vw, 12px) 34px; font-size: clamp(15px, 2.4vw, 20px); font-weight: bold;
+    border: 0; border-radius: 10px; background: #e53935; color: #fff; cursor: pointer;
+  }
+  .small { font-size: clamp(10px, 1.5vw, 13px) !important; opacity: .75; max-width: 600px; }
+
+  /* ===== Tombol di layar (ulangi & layar penuh) ===== */
+  #ctrl {
+    position: absolute; top: 8px; right: 10px; display: none; gap: 8px;
+  }
+  #ctrl.show { display: flex; }
+  #ctrl button {
+    width: clamp(34px, 5vw, 46px); height: clamp(34px, 5vw, 46px);
+    border: 0; border-radius: 10px; background: rgba(0, 0, 0, .45); color: #fff;
+    font-size: clamp(16px, 2.6vw, 22px); line-height: 1; cursor: pointer; padding: 0;
+  }
+  #ctrl button:active { background: rgba(0, 0, 0, .7); }
+
+  /* ===== Pesan "putar HP" (hanya HP/tablet posisi tegak) ===== */
+  #rotate {
+    position: fixed; inset: 0; z-index: 50; background: #111; display: none;
+    flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; gap: 12px;
+  }
+  #rotate .icon { font-size: 64px; animation: tilt 1.6s ease-in-out infinite; }
+  #rotate button {
+    margin-top: 8px; padding: 10px 22px; font-size: 15px; border: 1px solid #555;
+    border-radius: 10px; background: transparent; color: #ccc;
+  }
+  @keyframes tilt { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+  /* Hanya untuk HP/tablet (class is-mobile) dan hanya saat posisi tegak */
+  @media (orientation: portrait) {
+    html.is-mobile body:not(.ignore-rotate) #rotate { display: flex; }
+  }
+
+  /* ===== Jumpscare ===== */
+  #scare {
+    position: fixed; inset: 0; background: #000; z-index: 100;
+    display: none; align-items: center; justify-content: center;
+  }
+  #scare.show { display: flex; }
+  #scareImg, #scareVid {
+    max-width: 100vw; max-height: 100vh; object-fit: contain; display: none;
+  }
+  .shake { animation: shake .12s infinite; }
+  @keyframes shake {
+    0%   { transform: translate(0, 0); }
+    25%  { transform: translate(-10px, 6px); }
+    50%  { transform: translate(9px, -7px); }
+    75%  { transform: translate(-6px, -4px); }
+    100% { transform: translate(0, 0); }
+  }
+</style>
+</head>
+<body>
+
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="hud"></div>
+  <div id="ctrl">
+    <button id="restartBtn" title="Ulangi level (R)" aria-label="Ulangi level">&#8635;</button>
+    <button id="fsBtn" title="Layar penuh" aria-label="Layar penuh">&#9974;</button>
+  </div>
+
+  <!-- Menu awal -->
+  <div id="start" class="panel show">
+    <h1>ANGRY SCARE</h1>
+    <p>Tarik burung dari ketapel, lalu lepaskan untuk menembak. Hancurkan semua babi.<br>
+       Kamu hanya punya <b id="birdInfo"></b> burung per level!</p>
+    <button id="startBtn">MULAI</button>
+    <p class="small">PC: tarik pakai mouse &nbsp;|&nbsp; HP: tarik pakai jari<br>
+       &#8635; atau R = ulangi level &nbsp;|&nbsp; &#9974; = layar penuh</p>
+  </div>
+
+  <!-- Pesan menang / kalah -->
+  <div id="msg" class="panel">
+    <h1 id="msgTitle"></h1>
+    <p id="msgSub"></p>
+    <button id="msgBtn"></button>
+  </div>
+</div>
+
+<!-- Pesan putar HP -->
+<div id="rotate">
+  <div class="icon">&#128241;</div>
+  <div>Putar HP ke posisi <b>mendatar (landscape)</b><br>supaya game lebih enak dimainkan.</div>
+  <button id="rotateSkip">Main tetap</button>
+</div>
+
+<!-- Layar jumpscare -->
+<div id="scare">
+  <img id="scareImg" alt="">
+  <video id="scareVid" playsinline></video>
+</div>
+
+<script>
+/* =====================================================
+   KONFIGURASI — ubah bagian ini sesuai keinginanmu
+   ===================================================== */
+const CONFIG = {
+  // Gambar jumpscare: isi dengan nama file (taruh di folder yang sama dengan file HTML ini),
+  // path folder (mis. "media/hantu.jpg"), atau URL lengkap (https://...).
+  // Bisa diisi lebih dari satu, atau dikosongkan: []
+  images: ["", ""],
+  // Video jumpscare: sama seperti di atas (format MP4 paling aman)
+  videos: ["https://cdn2.videy.co/1FhYbtYk1.mp4"],
+  // "random" = kalo tidak ada keduanya, kosongkan saja| "image" = image saja | "video" = video saja
+  mode: "random",
+  imageDurationMs: 8000,   // lama gambar tampil (ms)
+  videoMaxMs: 24000,        // batas maksimal video tampil (ms)
+
+  // ----- Tingkat kesulitan -----
+  birdsPerLevel: 3,        // jumlah burung per level (makin sedikit = makin cepat kalah)
+  power: 0.23,             // kekuatan ketapel (makin kecil = makin pendek lemparannya)
+  wobble: 0.04,            // goyangan tembakan acak (0.04 = ±4%)
+  showTrajectory: false,   // true = tampilkan garis prediksi lintasan
+
+  // ----- HP -----
+  allowPortraitSkip: true, // true = ada tombol "Main tetap" di pesan putar HP
+                           // false = pemain WAJIB memutar HP ke landscape
+};
+
+/* =====================================================
+   PENGATURAN DASAR
+   ===================================================== */
+const { Engine, Bodies, Body, Composite, Events } = Matter;
+
+const W = 960, H = 540;
+const GROUND_Y = 500;
+const ANCHOR = { x: 150, y: 420 };   // posisi ketapel
+const MAX_PULL = 110;
+const BIRD_R = 14;
+const PIG_R = 16;
+
+const MATS = {
+  wood:  { hp: 40,  dmgMul: 1.2, color: "#c28a4a", edge: "#7a4d20", density: 0.0016, friction: 0.6 },
+  stone: { hp: 70,  dmgMul: 0.8, color: "#9aa0a6", edge: "#4f545a", density: 0.0045, friction: 0.7 },
+  ice:   { hp: 15,  dmgMul: 1.5, color: "#b5ecff", edge: "#5fb6d9", density: 0.0009, friction: 0.2 },
+};
+
+// Helper level: wd = kayu, st = batu, ic = es, pg = babi
+const wd = (x, y, w, h) => ({ m: "wood", x, y, w, h });
+const st = (x, y, w, h) => ({ m: "stone", x, y, w, h });
+const ic = (x, y, w, h) => ({ m: "ice", x, y, w, h });
+const pg = (x, y) => ({ pig: true, x, y });
+
+const LEVELS = [
+  [ // Level 1
+    wd(620, 455, 18, 90), wd(720, 455, 18, 90), wd(670, 402, 130, 16), pg(670, 378),
+    st(830, 440, 22, 120), wd(830, 372, 90, 14), pg(830, 349),
+    pg(905, 484),
+  ],
+  [ // Level 2
+    st(600, 460, 20, 80), st(700, 460, 20, 80), wd(650, 412, 120, 14), pg(650, 389),
+    st(800, 450, 20, 100), st(880, 450, 20, 100), wd(840, 396, 110, 14), pg(840, 373),
+    pg(560, 484),
+  ],
+  [ // Level 3 (paling sulit)
+    wd(760, 455, 16, 90), wd(860, 455, 16, 90), ic(810, 402, 130, 14), pg(810, 378),
+    st(560, 440, 20, 120), st(620, 440, 20, 120), wd(590, 372, 80, 14), pg(590, 349),
+    pg(915, 484),
+  ],
+];
+
+/* =====================================================
+   ELEMEN & STATE
+   ===================================================== */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+// Resolusi tajam di layar HP / retina (dibatasi 2x supaya tetap ringan)
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+canvas.width = W * DPR; canvas.height = H * DPR;
+// Area sentuh burung: lebih besar untuk jari daripada mouse
+const IS_TOUCH = IS_MOBILE || window.matchMedia("(pointer: coarse)").matches;
+const GRAB_R = IS_TOUCH ? 90 : 45;
+const hud = document.getElementById("hud");
+const msgEl = document.getElementById("msg");
+const scareEl = document.getElementById("scare");
+const scareImg = document.getElementById("scareImg");
+const scareVid = document.getElementById("scareVid");
+
+document.getElementById("birdInfo").textContent = Math.max(1, CONFIG.birdsPerLevel) + " burung";
+
+const engine = Engine.create();
+const world = engine.world;
+
+let state = "menu";     // menu | aim | flying | won | scare | over
+let levelIdx = 0;
+let score = 0;
+let birdsLeft = 0;      // burung yang belum ditembakkan (termasuk yang ada di ketapel)
+let bird = null;
+let dragging = false;
+let dragId = null;       // id jari/mouse yang sedang menarik (abaikan jari kedua)
+let flyTime = 0, calm = 0;
+let particles = [];
+let skipScare = null;
+
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+const pigsAlive = () => Composite.allBodies(world).filter(b => b.label === "pig").length;
+
+/* =====================================================
+   MEMBUAT OBJEK
+   ===================================================== */
+function createBlock(d) {
+  const m = MATS[d.m];
+  const body = Bodies.rectangle(d.x, d.y, d.w, d.h, {
+    density: m.density, friction: m.friction, restitution: 0.1, label: "block",
+    plugin: { kind: "block", mat: d.m, w: d.w, h: d.h, hp: m.hp, maxHp: m.hp, dmgMul: m.dmgMul, flash: 0 },
+  });
+  Composite.add(world, body);
+}
+
+function createPig(x, y) {
+  const body = Bodies.circle(x, y, PIG_R, {
+    density: 0.002, friction: 0.5, restitution: 0.2, label: "pig",
+    plugin: { kind: "pig", hp: 40, maxHp: 40, dmgMul: 2.2, flash: 0 },
+  });
+  Composite.add(world, body);
+}
+
+function spawnBird() {
+  bird = Bodies.circle(ANCHOR.x, ANCHOR.y, BIRD_R, {
+    density: 0.004, friction: 0.5, restitution: 0.35, label: "bird",
+    isStatic: true, // diam di ketapel sampai ditembakkan
+    plugin: { kind: "bird" },
+  });
+  Composite.add(world, bird);
+}
+
+function removeBird() {
+  if (bird) Composite.remove(world, bird);
+  bird = null;
+}
+
+function launch() {
+  const vx = (ANCHOR.x - bird.position.x) * CONFIG.power;
+  const vy = (ANCHOR.y - bird.position.y) * CONFIG.power;
+  const k = 1 + (Math.random() * 2 - 1) * CONFIG.wobble;
+  Body.setStatic(bird, false);
+  Body.setVelocity(bird, { x: vx * k, y: vy * k });
+  birdsLeft--;
+  state = "flying";
+  flyTime = 0; calm = 0;
+}
+
+// Prediksi lintasan (hanya dipakai kalau showTrajectory = true)
+function predictPath() {
+  const sim = Engine.create();
+  const ball = Bodies.circle(bird.position.x, bird.position.y, BIRD_R,
+    { density: 0.004, friction: 0.5, restitution: 0.35 });
+  Composite.add(sim.world, ball);
+  Body.setVelocity(ball, {
+    x: (ANCHOR.x - bird.position.x) * CONFIG.power,
+    y: (ANCHOR.y - bird.position.y) * CONFIG.power,
+  });
+  const pts = [];
+  for (let i = 0; i < 240; i++) {
+    Engine.update(sim, 1000 / 60);
+    if (i % 5 === 0) pts.push({ x: ball.position.x, y: ball.position.y });
+    if (ball.position.y > GROUND_Y || ball.position.x > W) break;
+  }
+  return pts;
+}
+
+/* =====================================================
+   LEVEL
+   ===================================================== */
+function buildLevel(i) {
+  Composite.clear(world, false);
+  particles = [];
+  bird = null;
+  dragging = false;
+  birdsLeft = Math.max(1, CONFIG.birdsPerLevel);
+
+  Composite.add(world, [
+    Bodies.rectangle(W / 2, GROUND_Y + 25, W * 3, 50, { isStatic: true, label: "ground", friction: 0.9 }),
+    Bodies.rectangle(-20, H / 2, 40, H * 3, { isStatic: true, label: "wall" }),
+  ]);
+
+  for (const d of LEVELS[i]) {
+    if (d.pig) createPig(d.x, d.y);
+    else createBlock(d);
+  }
+
+  spawnBird();
+  state = "aim";
+}
+
+function winLevel() {
+  state = "won";
+  score += 1000 + birdsLeft * 300;
+  showMsg("LEVEL SELESAI!", "Skor: " + score, "Level berikutnya", () => {
+    levelIdx = (levelIdx + 1) % LEVELS.length;
+    buildLevel(levelIdx);
+  });
+}
+
+function loseLevel() {
+  state = "scare";
+  playScare(() => {
+    state = "over";
+    showMsg("GAME OVER", "Babi-babi itu menang kali ini...", "Coba lagi", () => {
+      score = 0;
+      buildLevel(levelIdx);
+    });
+  });
+}
+
+// Dipanggil saat semua burung sudah berhenti bergerak
+function endTurn() {
+  removeBird();
+  if (pigsAlive() === 0) return winLevel();
+  if (birdsLeft > 0) {
+    spawnBird();
+    state = "aim";
+    return;
+  }
+  loseLevel();
+}
+
+/* =====================================================
+   FISIKA: tumbukan, kerusakan, pembersihan
+   ===================================================== */
+Events.on(engine, "collisionStart", (ev) => {
+  for (const pair of ev.pairs) {
+    const a = pair.bodyA, b = pair.bodyB;
+    const rel = Math.hypot(a.velocity.x - b.velocity.x, a.velocity.y - b.velocity.y);
+    if (rel < 3) continue;          // tumbukan pelan diabaikan
+    applyHit(a, rel);
+    applyHit(b, rel);
+  }
+});
+
+function applyHit(body, rel) {
+  const p = body.plugin;
+  if (!p || p.hp === undefined) return;
+  p.hp -= (rel - 3) * p.dmgMul;
+  p.flash = 6;
+}
+
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    particles.push({
+      x, y, color, life: 45,
+      vx: (Math.random() - 0.5) * 9,
+      vy: -Math.random() * 9 - 2,
+    });
+  }
+}
+
+function cleanup() {
+  for (const b of Composite.allBodies(world)) {
+    const p = b.plugin;
+    if (!p || !p.kind) continue;
+    if (p.flash > 0) p.flash--;
+
+    // jatuh keluar layar
+    if (b.position.y > H + 200 || b.position.x < -200 || b.position.x > W + 300) {
+      if (b === bird) bird = null;
+      Composite.remove(world, b);
+      continue;
+    }
+
+    // hancur
+    if (p.kind !== "bird" && p.hp <= 0) {
+      const isPig = p.kind === "pig";
+      burst(b.position.x, b.position.y, isPig ? "#6ddc3a" : MATS[p.mat].color, isPig ? 16 : 8);
+      score += isPig ? 500 : 50;
+      Composite.remove(world, b);
+    }
+  }
+}
+
+function step(dt) {
+  Engine.update(engine, dt);
+  cleanup();
+
+  if (state !== "flying") return;
+  flyTime += dt;
+
+  const moving = Composite.allBodies(world).some(b =>
+    !b.isStatic && b.label !== "wall" &&
+    (Math.hypot(b.velocity.x, b.velocity.y) > 0.25 || Math.abs(b.angularVelocity) > 0.03));
+  calm = moving ? 0 : calm + 1;
+
+  // selesai kalau semua babi mati, sudah diam, atau kelamaan
+  if (pigsAlive() === 0 || calm > 50 || flyTime > 10000) endTurn();
+}
+
+/* =====================================================
+   INPUT (tarik & lepas ketapel)
+   ===================================================== */
+function toWorld(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  if (state !== "aim" || !bird || dragging) return;
+  e.preventDefault();
+  const p = toWorld(e);
+  if (dist(p.x, p.y, bird.position.x, bird.position.y) < GRAB_R) {
+    dragging = true;
+    dragId = e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+  }
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging || !bird || e.pointerId !== dragId) return;
+  e.preventDefault();
+  const p = toWorld(e);
+  let dx = p.x - ANCHOR.x, dy = p.y - ANCHOR.y;
+  const d = Math.hypot(dx, dy);
+  if (d > MAX_PULL) { dx *= MAX_PULL / d; dy *= MAX_PULL / d; }
+  dy = Math.min(dy, GROUND_Y - BIRD_R - ANCHOR.y);   // jangan tarik tembus tanah
+  Body.setPosition(bird, { x: ANCHOR.x + dx, y: ANCHOR.y + dy });
+});
+
+function release(e) {
+  if (!dragging || (e && e.pointerId !== dragId)) return;
+  dragging = false;
+  dragId = null;
+  if (!bird) return;
+  if (dist(bird.position.x, bird.position.y, ANCHOR.x, ANCHOR.y) > 15) launch();
+  else Body.setPosition(bird, { x: ANCHOR.x, y: ANCHOR.y });
+}
+canvas.addEventListener("pointerup", release);
+canvas.addEventListener("pointercancel", release);
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+function restartLevel() {
+  if (state === "aim" || state === "flying" || state === "won") {
+    msgEl.classList.remove("show");
+    buildLevel(levelIdx);
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && skipScare) skipScare();
+  if (e.key === "r" || e.key === "R") restartLevel();
+});
+
+document.getElementById("restartBtn").onclick = (e) => { e.currentTarget.blur(); restartLevel(); };
+
+/* ----- Layar penuh (PC & Android; iPhone tidak mendukung, tombolnya disembunyikan) ----- */
+const fsBtn = document.getElementById("fsBtn");
+const fsSupported = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+if (!fsSupported) fsBtn.style.display = "none";
+
+function isFullscreen() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+function enterFullscreen() {
+  if (!fsSupported || isFullscreen()) return;
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  try {
+    const r = req.call(el);
+    const lock = () => { try { screen.orientation.lock("landscape").catch(() => {}); } catch (_) {} };
+    if (r && r.then) r.then(lock).catch(() => {}); else lock();
+  } catch (_) {}
+}
+function exitFullscreen() {
+  const ex = document.exitFullscreen || document.webkitExitFullscreen;
+  if (ex && isFullscreen()) { try { const r = ex.call(document); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
+}
+fsBtn.onclick = (e) => {
+  e.currentTarget.blur();
+  isFullscreen() ? exitFullscreen() : enterFullscreen();
+};
+
+const rotateSkip = document.getElementById("rotateSkip");
+if (!CONFIG.allowPortraitSkip) rotateSkip.style.display = "none";
+rotateSkip.onclick = () => document.body.classList.add("ignore-rotate");
+
+/* =====================================================
+   JUMPSCARE (gambar / video)
+   ===================================================== */
+function buildPool() {
+  let pool = [];
+  if (CONFIG.mode !== "video") pool = pool.concat(CONFIG.images.map(src => ({ type: "image", src })));
+  if (CONFIG.mode !== "image") pool = pool.concat(CONFIG.videos.map(src => ({ type: "video", src })));
+  return pool;
+}
+
+function playScare(done) {
+  const pool = buildPool();
+  let timer = null;
+  let finished = false;
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    skipScare = null;
+    scareVid.onended = null;
+    scareVid.onerror = null;
+    scareImg.onerror = null;
+    scareVid.pause();
+    scareEl.classList.remove("show");
+    scareImg.classList.remove("shake");
+    scareImg.removeAttribute("src");
+    scareVid.removeAttribute("src");
+    scareVid.load();
+    done();
+  };
+
+  // Coba item berikutnya kalau file tidak ditemukan / rusak
+  const next = () => {
+    clearTimeout(timer);
+    if (finished) return;
+    if (pool.length === 0) return finish();
+
+    const item = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    scareEl.classList.add("show");
+    skipScare = finish;
+
+    if (item.type === "image") {
+      scareVid.pause();
+      scareVid.style.display = "none";
+      scareImg.style.display = "block";
+      scareImg.onerror = next;
+      scareImg.classList.remove("shake");
+      void scareImg.offsetWidth;            // reset animasi
+      scareImg.classList.add("shake");
+      scareImg.src = item.src;
+      timer = setTimeout(finish, CONFIG.imageDurationMs);
+    } else {
+      scareImg.onerror = null;
+      scareImg.style.display = "none";
+      scareVid.style.display = "block";
+      scareVid.onerror = next;
+      scareVid.onended = finish;
+      scareVid.muted = false;
+      scareVid.src = item.src;
+      timer = setTimeout(finish, CONFIG.videoMaxMs);
+      const p = scareVid.play();
+      if (p) p.catch(() => {                // kalau browser memblokir suara, putar tanpa suara
+        scareVid.muted = true;
+        scareVid.play().catch(() => {});
+      });
+    }
+  };
+
+  next();
+}
+
+/* =====================================================
+   PESAN (menang / kalah)
+   ===================================================== */
+function showMsg(title, sub, btnText, onClick) {
+  document.getElementById("msgTitle").textContent = title;
+  document.getElementById("msgSub").textContent = sub;
+  const btn = document.getElementById("msgBtn");
+  btn.textContent = btnText;
+  btn.onclick = () => {
+    msgEl.classList.remove("show");
+    onClick();
+  };
+  msgEl.classList.add("show");
+}
+
+/* =====================================================
+   MENU
+   ===================================================== */
+// HP (terutama iPhone) memblokir video bersuara kalau tidak dipicu sentuhan.
+// Trik: putar video sebentar saat tombol MULAI ditekan supaya "terbuka" untuk nanti.
+function unlockVideo() {
+  if (CONFIG.mode === "image" || CONFIG.videos.length === 0) return;
+  try {
+    scareVid.muted = false;
+    scareVid.src = CONFIG.videos[0];
+    const p = scareVid.play();
+    if (p) p.then(() => scareVid.pause()).catch(() => {});
+    else scareVid.pause();
+  } catch (_) {}
+}
+
+document.getElementById("startBtn").onclick = () => {
+  unlockVideo();
+  if (IS_MOBILE) enterFullscreen();         // di HP langsung layar penuh + landscape (PC tidak)
+  document.getElementById("start").classList.remove("show");
+  document.getElementById("ctrl").classList.add("show");
+  buildLevel(levelIdx);
+};
+
+/* =====================================================
+   GAMBAR
+   ===================================================== */
+function drawBird() {
+  const r = BIRD_R;
+  ctx.fillStyle = "#e53935";
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.ellipse(-2, 4, r * 0.55, r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(3, -4, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#000";
+  ctx.beginPath(); ctx.arc(5, -4, 2.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#ffb300";
+  ctx.beginPath(); ctx.moveTo(r - 2, -2); ctx.lineTo(r + 8, 3); ctx.lineTo(r - 2, 6); ctx.closePath(); ctx.fill();
+}
+
+function drawPig(r, p) {
+  const hurt = p.hp / p.maxHp < 0.5;
+  ctx.fillStyle = p.flash > 0 ? "#ffffff" : (hurt ? "#4f9e2a" : "#6ddc3a");
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#2e5e18"; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = "#fff";
+  ctx.beginPath(); ctx.arc(-5, -4, 4, 0, Math.PI * 2); ctx.arc(5, -4, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#000";
+  ctx.beginPath(); ctx.arc(-4, -4, 1.8, 0, Math.PI * 2); ctx.arc(6, -4, 1.8, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#b8f58a";
+  ctx.beginPath(); ctx.ellipse(0, 4, 6, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#2e5e18";
+  ctx.fillRect(-3, 3, 2, 2); ctx.fillRect(1, 3, 2, 2);
+}
+
+function drawBlock(p) {
+  const m = MATS[p.mat];
+  const hw = p.w / 2, hh = p.h / 2;
+  ctx.fillStyle = p.flash > 0 ? "#ffffff" : m.color;
+  ctx.fillRect(-hw, -hh, p.w, p.h);
+  ctx.strokeStyle = m.edge; ctx.lineWidth = 3;
+  ctx.strokeRect(-hw, -hh, p.w, p.h);
+  if (p.hp / p.maxHp < 0.5) {            // retak kalau sudah rusak
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.5, -hh); ctx.lineTo(hw * 0.1, 0); ctx.lineTo(-hw * 0.2, hh);
+    ctx.stroke();
+  }
+}
+
+function drawBody(b) {
+  const p = b.plugin || {};
+  ctx.save();
+  ctx.translate(b.position.x, b.position.y);
+  ctx.rotate(b.angle);
+  if (p.kind === "bird") drawBird();
+  else if (p.kind === "pig") drawPig(b.circleRadius, p);
+  else if (p.kind === "block") drawBlock(p);
+  ctx.restore();
+}
+
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);   // gambar dalam koordinat 960x540
+
+  // langit
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#6ec6ff");
+  g.addColorStop(1, "#e6f7ff");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // bukit
+  ctx.fillStyle = "#9be08a";
+  ctx.beginPath(); ctx.ellipse(260, GROUND_Y + 40, 320, 110, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(780, GROUND_Y + 60, 380, 130, 0, 0, Math.PI * 2); ctx.fill();
+
+  // tanah
+  ctx.fillStyle = "#7a5230";
+  ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+  ctx.fillStyle = "#4fb33a";
+  ctx.fillRect(0, GROUND_Y - 8, W, 8);
+
+  // tiang ketapel belakang
+  ctx.fillStyle = "#6b4226";
+  ctx.fillRect(ANCHOR.x - 18, ANCHOR.y, 8, GROUND_Y - ANCHOR.y);
+
+  // semua objek fisika
+  for (const b of Composite.allBodies(world)) {
+    if (b.label === "ground" || b.label === "wall") continue;
+    drawBody(b);
+  }
+
+  // karet ketapel
+  if (state === "aim" && bird) {
+    ctx.strokeStyle = "#3b2112";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(ANCHOR.x - 14, ANCHOR.y + 2);
+    ctx.lineTo(bird.position.x, bird.position.y);
+    ctx.lineTo(ANCHOR.x + 14, ANCHOR.y + 2);
+    ctx.stroke();
+  }
+
+  // tiang ketapel depan
+  ctx.fillStyle = "#7d4f2c";
+  ctx.fillRect(ANCHOR.x + 10, ANCHOR.y, 8, GROUND_Y - ANCHOR.y);
+
+  // garis prediksi (opsional)
+  if (CONFIG.showTrajectory && dragging && bird) {
+    ctx.fillStyle = "rgba(255,255,255,.8)";
+    for (const p of predictPath()) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // partikel
+  particles = particles.filter(p => p.life > 0);
+  for (const p of particles) {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.4; p.life--;
+    ctx.globalAlpha = Math.max(0, p.life / 45);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, 6, 6);
+  }
+  ctx.globalAlpha = 1;
+
+  // HUD
+  if (state !== "menu") {
+    hud.textContent = `LEVEL ${levelIdx + 1}   BURUNG: ${birdsLeft}   BABI: ${pigsAlive()}   SKOR: ${score}`;
+  }
+}
+
+/* =====================================================
+   LOOP UTAMA (fixed timestep 60 fps)
+   ===================================================== */
+const STEP = 1000 / 60;
+let last = performance.now();
+let acc = 0;
+
+function frame(now) {
+  acc += Math.min(100, now - last);
+  last = now;
+  while (acc >= STEP) {
+    if (state === "aim" || state === "flying" || state === "won") step(STEP);
+    acc -= STEP;
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
